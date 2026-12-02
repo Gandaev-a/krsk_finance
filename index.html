@@ -267,6 +267,8 @@ details .answer p:last-child{margin-bottom:0}
 .consent a{color:var(--ink-2)}
 .form-card .btn{width:100%}
 .form-status{font-size:14px;font-weight:600;color:var(--blue);margin-top:14px;display:none}
+.form-card input[aria-invalid="true"]{border-color:#9E341F}
+.form-field-error{font-size:13px;font-weight:600;color:#9E341F;margin-top:5px}
 .form-side ul{list-style:none;padding:0;margin:22px 0 0;display:flex;flex-direction:column;gap:14px}
 .form-side li{display:grid;grid-template-columns:22px 1fr;gap:11px;font-size:15px;color:var(--ink-2)}
 .callback{
@@ -684,11 +686,13 @@ footer a:hover{color:#fff}
         </div>
         <div class="row">
           <label for="fphone">Телефон</label>
-          <input class="ym-disable-keys" type="tel" id="fphone" name="phone" placeholder="+7 (___) ___-__-__" autocomplete="tel" required>
+          <input class="ym-disable-keys" type="tel" id="fphone" name="phone" placeholder="+7 (___) ___-__-__" autocomplete="tel" aria-describedby="fphoneError" required>
+          <p class="form-field-error" id="fphoneError" hidden></p>
         </div>
         <div class="row">
-          <label for="fcar">Автомобиль</label>
-          <input class="ym-disable-keys" type="text" id="fcar" name="car" placeholder="Марка, модель, год — например Toyota Camry 2018">
+          <label for="fcar">Автомобиль — марка и модель</label>
+          <input class="ym-disable-keys" type="text" id="fcar" name="car" placeholder="Например, Toyota Camry 2018" maxlength="120" aria-describedby="fcarError" required>
+          <p class="form-field-error" id="fcarError" hidden></p>
         </div>
         <div class="row">
           <label for="fsum">Нужная сумма</label>
@@ -999,12 +1003,43 @@ footer a:hover{color:#fff}
 
   var form = document.getElementById('leadForm');
   var status = document.getElementById('formStatus');
+  var phone = document.getElementById('fphone');
+  var car = document.getElementById('fcar');
+  var phoneError = 'Укажите действующий номер телефона, например +7 (912) 345-67-89.';
+  var carError = 'Укажите марку и модель автомобиля, например Toyota Camry.';
+
+  function compactPhone(value){
+    return value.replace(/[\s().-]/g, '');
+  }
+
+  function validPhone(value){
+    var match = /^(?:\+?7|8)?(\d{10})$/.exec(compactPhone(value));
+    return match !== null && !/^(\d)\1{9}$/.test(match[1]);
+  }
+
+  function validCar(value){
+    return /\p{L}/u.test(value) && /[\p{L}\p{N}][\s-]+[\p{L}\p{N}]/u.test(value.trim());
+  }
+
+  function showFieldError(field, message){
+    var hint = document.getElementById(field.id + 'Error');
+    field.setAttribute('aria-invalid', message ? 'true' : 'false');
+    hint.textContent = message;
+    hint.hidden = !message;
+  }
 
   form.addEventListener('submit', function(e){
     e.preventDefault();
-    var phone = document.getElementById('fphone');
     var ok = document.getElementById('fconsent');
-    if (!phone.value.trim()){ phone.focus(); phone.style.borderColor = '#B5701F'; return; }
+    var phoneOk = validPhone(phone.value);
+    var carOk = validCar(car.value);
+    status.style.display = 'none';
+    showFieldError(phone, phoneOk ? '' : phoneError);
+    showFieldError(car, carOk ? '' : carError);
+    if (!phoneOk || !carOk){
+      (phoneOk ? car : phone).focus();
+      return;
+    }
     if (!ok.checked){ ok.focus(); return; }
 
     var btn = form.querySelector('button[type=submit]');
@@ -1033,8 +1068,19 @@ footer a:hover{color:#fff}
     });
 
     fetch('/submit.php', {method:'POST', body:data})
-      .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function(r){
+        if (!r.ok && r.status !== 422) throw new Error(r.status);
+        return r.json();
+      })
       .then(function(result){
+        if (result && result.ok === false && (result.error === 'phone' || result.error === 'car')) {
+          var field = result.error === 'phone' ? phone : car;
+          showFieldError(field, field === phone ? phoneError : carError);
+          btn.disabled = false;
+          btn.textContent = 'Отправить заявку';
+          field.focus();
+          return;
+        }
         if (!result || result.ok !== true) throw new Error('lead');
         var notified = result.notified !== false;
         status.style.color = '';
@@ -1054,11 +1100,25 @@ footer a:hover{color:#fff}
       });
   });
 
-  // маска телефона
-  document.getElementById('fphone').addEventListener('input', function(e){
-    var d = e.target.value.replace(/\D/g,'');
-    if (!d.length){ e.target.value = ''; return; }
-    d = (d[0] === '8' ? '7' + d.slice(1) : d[0] === '7' ? d : '7' + d).slice(0,11);
+  car.addEventListener('input', function(){ showFieldError(car, ''); });
+
+  // При вставке полного номера сохраняем все цифры для проверки формата.
+  phone.addEventListener('input', function(e){
+    showFieldError(phone, '');
+    var number = compactPhone(e.target.value);
+    var d;
+    if (/^\+7\d{0,10}$/.test(number)) {
+      d = number.slice(2);
+    } else if (/^\d{10}$/.test(number)) {
+      d = number;
+    } else if (/^[78]\d{0,10}$/.test(number)) {
+      d = number.slice(1);
+    } else if (/^\d{1,9}$/.test(number)) {
+      d = number;
+    } else {
+      return;
+    }
+    d = '7' + d;
     var out = '+7';
     if (d.length > 1) out += ' (' + d.slice(1,4);
     if (d.length >= 5) out += ') ' + d.slice(4,7);

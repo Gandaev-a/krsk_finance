@@ -228,7 +228,8 @@ if (isset($_SESSION['last_lead']) && $now - $_SESSION['last_lead'] < $MIN_SECOND
 }
 
 function clean($key, $limit = 200) {
-    $v = isset($_POST[$key]) ? (string)$_POST[$key] : '';
+    $v = $_POST[$key] ?? '';
+    if (!is_string($v)) return '';
     $v = strip_tags(trim($v));
     return mb_substr($v, 0, $limit);
 }
@@ -319,7 +320,7 @@ function smtp_send($host, $port, $secure, $user, $pass, $fromEmail, $fromName, $
 }
 
 $name  = clean('name', 80);
-$phone = clean('phone', 30);
+$phone = $_POST['phone'] ?? '';
 $car   = clean('car', 120);
 $sum   = clean('amount', 60);
 $cSum  = clean('calc_sum', 40);
@@ -327,11 +328,21 @@ $cTerm = clean('calc_term', 20);
 $cCar  = clean('calc_car', 40);
 $page  = clean('page', 200);
 
-// Телефон обязателен и должен содержать не меньше 10 цифр.
-$digits = preg_replace('/\D+/', '', $phone);
-if (strlen($digits) < 10) {
+// Принимаем десять цифр номера с необязательным префиксом +7, 7 или 8.
+$number = is_string($phone) ? preg_replace('/[\s().-]/u', '', $phone) : '';
+if (!is_string($number) || !preg_match('/^(?:\+?7|8)?([0-9]{10})$/D', $number, $parts)
+    || preg_match('/^([0-9])\1{9}$/D', $parts[1])) {
     http_response_code(422);
     exit(json_encode(['ok' => false, 'error' => 'phone']));
+}
+$digits = $parts[1];
+$phone = '+7 (' . substr($digits, 0, 3) . ') ' . substr($digits, 3, 3) . '-'
+    . substr($digits, 6, 2) . '-' . substr($digits, 8, 2);
+
+// Ожидаем марку и модель в одном поле. Год можно не указывать.
+if (!preg_match('/\p{L}/u', $car) || !preg_match('/[\p{L}\p{N}][\s-]+[\p{L}\p{N}]/u', $car)) {
+    http_response_code(422);
+    exit(json_encode(['ok' => false, 'error' => 'car']));
 }
 
 // Без согласия на обработку ПДн заявку не принимаем, даже если форму обошли.
@@ -353,7 +364,7 @@ $lines = [
     "",
     "Имя: "      . ($name  !== '' ? $name  : '—'),
     "Телефон: "  . $phone,
-    "Авто: "     . ($car   !== '' ? $car   : '—'),
+    "Авто: "     . $car,
     "Сумма: "    . ($sum   !== '' ? $sum   : '—'),
     "Калькулятор: {$cSum} на {$cTerm}, авто {$cCar}",
     "Страница: " . ($page !== '' ? $page : '/'),
